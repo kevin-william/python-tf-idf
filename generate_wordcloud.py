@@ -25,6 +25,10 @@ import numpy as np
 from sklearn.feature_extraction.text import TfidfVectorizer
 from wordcloud import WordCloud
 
+from corpus.loader import load_documents_advanced
+from corpus.preprocessor import preprocess_corpus
+from corpus.stats import get_corpus_stats
+
 
 # ---------------------------------------------------------------------------
 # Logging
@@ -333,6 +337,82 @@ def main() -> None:
         dest="log_file",
         help="Caminho do arquivo de log (padrão: <output>.log)",
     )
+
+    # Grupo de argumentos de entrada
+    input_group = parser.add_argument_group("Entrada de dados")
+    input_group.add_argument(
+        "--input-format",
+        type=str,
+        choices=["txt", "csv", "json", "auto"],
+        default="auto",
+        dest="input_format",
+        help="Formato do arquivo de entrada (padrão: auto-detectar)",
+    )
+    input_group.add_argument(
+        "--text-column",
+        type=str,
+        default=None,
+        dest="text_column",
+        help="Nome da coluna com texto (CSV/JSON/DataFrame)",
+    )
+    input_group.add_argument(
+        "--batch-size",
+        type=int,
+        default=50000,
+        dest="batch_size",
+        help="Tamanho do batch para processar arquivos grandes",
+    )
+
+    # Grupo de pré-processamento
+    preprocess_group = parser.add_argument_group("Pré-processamento")
+    preprocess_group.add_argument(
+        "--no-lowercase",
+        action="store_true",
+        help="Não converter texto para minúsculas",
+    )
+    preprocess_group.add_argument(
+        "--min-len",
+        type=int,
+        default=None,
+        dest="min_len",
+        help="Tamanho mínimo de documento (caracteres)",
+    )
+    preprocess_group.add_argument(
+        "--max-len",
+        type=int,
+        default=None,
+        dest="max_len",
+        help="Tamanho máximo de documento (caracteres)",
+    )
+    preprocess_group.add_argument(
+        "--deduplicate",
+        action="store_true",
+        help="Remover documentos duplicados",
+    )
+    preprocess_group.add_argument(
+        "--remove-special",
+        action="store_true",
+        dest="remove_special",
+        help="Remover caracteres especiais (manter apenas letras e números)",
+    )
+    preprocess_group.add_argument(
+        "--remove-urls",
+        action="store_true",
+        dest="remove_urls",
+        help="Remover URLs do texto",
+    )
+    preprocess_group.add_argument(
+        "--remove-emails",
+        action="store_true",
+        dest="remove_emails",
+        help="Remover endereços de email do texto",
+    )
+    preprocess_group.add_argument(
+        "--stats",
+        action="store_true",
+        help="Exibir estatísticas do corpus e sair",
+    )
+
     args = parser.parse_args()
 
     if args.log_file is None:
@@ -359,10 +439,46 @@ def main() -> None:
     logging.info("  --width        : %d", args.width)
     logging.info("  --height       : %d", args.height)
     logging.info("  --verbose      : %s", args.verbose)
+    logging.info("  --input-format : %s", args.input_format)
+    logging.info("  --text-column  : %s", args.text_column or "(auto)")
+    logging.info("  --batch-size   : %d", args.batch_size)
+    logging.info("  --no-lowercase : %s", args.no_lowercase)
+    logging.info("  --min-len      : %s", args.min_len)
+    logging.info("  --max-len      : %s", args.max_len)
+    logging.info("  --deduplicate  : %s", args.deduplicate)
+    logging.info("  --remove-special: %s", args.remove_special)
+    logging.info("  --remove-urls  : %s", args.remove_urls)
+    logging.info("  --remove-emails: %s", args.remove_emails)
     logging.info("-" * 60)
 
     try:
-        docs = load_documents(args.input)
+        logging.info("Carregando documentos de '%s'...", args.input)
+        fmt = None if args.input_format == "auto" else args.input_format
+        docs = load_documents_advanced(
+            path=args.input,
+            format=fmt,
+            text_column=args.text_column,
+        )
+
+        preprocess_opts = {
+            "lowercase": not args.no_lowercase,
+            "min_len": args.min_len,
+            "max_len": args.max_len,
+            "deduplicate": args.deduplicate,
+            "remove_special": args.remove_special,
+            "remove_urls": args.remove_urls,
+            "remove_emails": args.remove_emails,
+        }
+        docs = preprocess_corpus(docs, batch_size=args.batch_size, **preprocess_opts)
+
+        if args.stats:
+            stats = get_corpus_stats(docs)
+            print("\n" + "=" * 50)
+            print("ESTATÍSTICAS DO CORPUS")
+            print("=" * 50)
+            print(stats.to_string(index=False))
+            print("=" * 50 + "\n")
+
         vectorizer, tfidf_matrix = compute_tfidf(
             docs,
             max_features=args.max_features,

@@ -7,19 +7,35 @@ O **TF-IDF** é uma métrica estatística que avalia a relevância de uma palavr
 ## Pipeline de execução
 
 ```
-[Arquivo de entrada] → [Leitura do corpus] → [Vetorização TF-IDF] → [Agregação de pesos] → [WordCloud] → [Imagem PNG]
-                          │                      │                      │
-                          └──────────────────────┴──────────────────────┘
-                                              │
-                                        [Log duplo]
-                                     terminal + arquivo
+[Arquivo de entrada / DataFrame]
+         │
+         ▼
+[corpus.loader] ── detecção de formato (TXT / CSV / JSON / DataFrame)
+    chunks para arquivos > 100 MB
+         │
+         ▼
+[corpus.preprocessor] ── lowercase, strip, min/max len, deduplicação,
+    remoção de URLs / e-mails / especiais   (batches de 50 000 docs)
+         │
+         ▼
+[TfidfVectorizer] ── vetorização TF-IDF
+         │
+         ▼
+[Agregação de pesos] ── sum ou mean
+         │
+         ▼
+[WordCloud] ── imagem PNG
+         │
+    [Log duplo]
+ terminal + arquivo
 ```
 
-1. **Leitura** — cada linha do arquivo de entrada é tratada como um documento independente.
-2. **Vetorização TF-IDF** — o `TfidfVectorizer` do scikit-learn extrai os termos mais relevantes.
-3. **Agregação** — os pesos TF-IDF de todos os documentos são combinados (`sum` ou `mean`).
-4. **WordCloud** — a biblioteca `wordcloud` renderiza a imagem a partir do dicionário de pesos.
-5. **Logs** — cada etapa é registrada simultaneamente no **terminal** e em **arquivo de texto**.
+1. **Carregamento** — suporta TXT (uma linha = um documento), CSV, JSON/JSONL e `pd.DataFrame`. Arquivos maiores que 100 MB são processados em chunks para evitar estouro de memória.
+2. **Pré-processamento** — limpeza e filtragem configuráveis via CLI ou API Python, com suporte a batches para grandes volumes.
+3. **Vetorização TF-IDF** — o `TfidfVectorizer` do scikit-learn extrai os termos mais relevantes.
+4. **Agregação** — os pesos TF-IDF de todos os documentos são combinados (`sum` ou `mean`).
+5. **WordCloud** — a biblioteca `wordcloud` renderiza a imagem a partir do dicionário de pesos.
+6. **Logs** — cada etapa é registrada simultaneamente no **terminal** e em **arquivo de texto**.
 
 ## Instalação
 
@@ -29,22 +45,47 @@ pip install -r requirements.txt
 
 ## Uso
 
-### Execução básica
+### Execução básica (TXT)
 
 ```bash
 python generate_wordcloud.py --input flow_baseline.txt --output wordcloud.png
 ```
 
-### Com stop words e agregação por média
+### Entrada em CSV
 
 ```bash
-python generate_wordcloud.py --input corpus.txt --stop-words english --method mean -o nuvem.png
+python generate_wordcloud.py --input dados.csv --text-column "review_text" -o nuvem.png
 ```
 
-### Com logs detalhados no terminal
+### Entrada em JSON / JSONL
 
 ```bash
-python generate_wordcloud.py --verbose
+python generate_wordcloud.py --input corpus.json --text-column "body" -o nuvem.png
+```
+
+### Ver estatísticas do corpus antes de gerar a imagem
+
+```bash
+python generate_wordcloud.py --input dados.csv --text-column "text" --stats
+```
+
+### Pré-processamento avançado
+
+```bash
+# Remover duplicatas e URLs, filtrar documentos muito curtos
+python generate_wordcloud.py --input corpus.txt --deduplicate --remove-urls --min-len 20 -o nuvem.png
+
+# Arquivo grande com batch menor e sem conversão para minúsculas
+python generate_wordcloud.py --input huge_corpus.txt --batch-size 20000 --no-lowercase -o nuvem.png
+
+# Remover caracteres especiais, dígitos e e-mails
+python generate_wordcloud.py --input corpus.txt --remove-special --remove-emails -o nuvem.png
+```
+
+### Com stop words, agregação por média e logs detalhados
+
+```bash
+python generate_wordcloud.py --input corpus.txt --stop-words english --method mean --verbose -o nuvem.png
 ```
 
 ### Logs em arquivo customizado
@@ -55,6 +96,37 @@ python generate_wordcloud.py --log-file execucao.log
 
 Se `--log-file` não for informado, o log é salvo automaticamente em `<output>.log` (ex: `wordcloud.log`).
 
+## Uso como biblioteca Python
+
+O pacote `corpus` pode ser usado diretamente em outros pipelines:
+
+```python
+import pandas as pd
+from corpus.loader import load_documents_advanced, load_from_dataframe
+from corpus.preprocessor import preprocess_corpus
+from corpus.stats import get_corpus_stats
+
+# Carregar de arquivo CSV
+docs = load_documents_advanced(path="dados.csv", text_column="review")
+
+# Ou diretamente de um DataFrame
+df = pd.read_parquet("dataset.parquet")
+docs = load_from_dataframe(df, text_column="body")
+
+# Pré-processar
+docs = preprocess_corpus(
+    docs,
+    lowercase=True,
+    deduplicate=True,
+    remove_urls=True,
+    min_len=10,
+)
+
+# Estatísticas
+stats = get_corpus_stats(docs)
+print(stats.to_string(index=False))
+```
+
 ## Sistema de logging
 
 O script grava logs simultaneamente em dois destinos:
@@ -64,48 +136,13 @@ O script grava logs simultaneamente em dois destinos:
 | **Terminal** (stderr) | `INFO` | `DEBUG` |
 | **Arquivo** (.log) | `DEBUG` (sempre) | `DEBUG` (sempre) |
 
-O arquivo de log contém **todas** as mensagens (nível DEBUG completo) independentemente da flag `--verbose`, garantindo rastreabilidade total da execução.
-
-### Exemplo de saída no terminal
-
-```
-2026-05-17 14:30:01 - INFO - ============================================================
-2026-05-17 14:30:01 - INFO - NOVA EXECUCAO — WordCloud com TF-IDF
-2026-05-17 14:30:01 - INFO - ============================================================
-2026-05-17 14:30:01 - INFO - Python    : 3.12.4
-2026-05-17 14:30:01 - INFO - Plataforma: Windows — DESKTOP-ABC123
-2026-05-17 14:30:01 - INFO - Timestamp : 2026-05-17 14:30:01
-2026-05-17 14:30:01 - INFO - Diretorio : C:\workspace\python\python-tf-idf
-2026-05-17 14:30:01 - INFO - ------------------------------------------------------------
-2026-05-17 14:30:01 - INFO - Parametros da execucao:
-2026-05-17 14:30:01 - INFO -   --input        : C:\...\flow_baseline.txt
-2026-05-17 14:30:01 - INFO -   --output       : C:\...\wordcloud.png
-2026-05-17 14:30:01 - INFO -   --log-file     : C:\...\wordcloud.log
-2026-05-17 14:30:01 - INFO -   --max-features : 500
-2026-05-17 14:30:01 - INFO -   --stop-words   : nenhuma
-2026-05-17 14:30:01 - INFO -   --method       : sum
-2026-05-17 14:30:01 - INFO -   --width        : 800
-2026-05-17 14:30:01 - INFO -   --height       : 400
-2026-05-17 14:30:01 - INFO -   --verbose      : False
-2026-05-17 14:30:01 - INFO - ------------------------------------------------------------
-2026-05-17 14:30:01 - INFO - Lendo documentos do arquivo 'flow_baseline.txt'...
-2026-05-17 14:30:01 - INFO - Carregados 1250 documentos validos (linhas ignoradas: 3)
-2026-05-17 14:30:01 - INFO - Calculando TF-IDF com max_features=500, stop_words=None...
-2026-05-17 14:30:02 - INFO - Matriz TF-IDF gerada: 1250 documentos x 468 termos
-2026-05-17 14:30:02 - INFO - Agregando pesos pelo metodo 'sum'...
-2026-05-17 14:30:02 - INFO - Gerando nuvem de palavras com dimensoes 800x400...
-2026-05-17 14:30:02 - INFO - Nuvem salva em 'wordcloud.png'
-2026-05-17 14:30:02 - INFO - ------------------------------------------------------------
-2026-05-17 14:30:02 - INFO - Processamento concluido em 1.23s. Imagem: wordcloud.png
-2026-05-17 14:30:02 - INFO - Log gravado em: wordcloud.log
-2026-05-17 14:30:02 - INFO - ============================================================
-```
-
 ## Opções da CLI
 
+### Argumentos gerais
+
 | Opção | Padrão | Descrição |
-|-------|--------|------------|
-| `--input`, `-i` | `flow_baseline.txt` | Arquivo de entrada (um documento por linha) |
+|-------|--------|-----------|
+| `--input`, `-i` | `flow_baseline.txt` | Arquivo de entrada |
 | `--output`, `-o` | `wordcloud.png` | Caminho da imagem de saída |
 | `--max-features`, `-n` | `500` | Número máximo de termos do vetor TF-IDF |
 | `--stop-words` | `None` | Stop words (ex: `english`) |
@@ -115,19 +152,57 @@ O arquivo de log contém **todas** as mensagens (nível DEBUG completo) independ
 | `--log-file` | `<output>.log` | Caminho do arquivo de log |
 | `--verbose`, `-v` | `False` | Ativa logs DEBUG no terminal |
 
+### Entrada de dados
+
+| Opção | Padrão | Descrição |
+|-------|--------|-----------|
+| `--input-format` | `auto` | Formato do arquivo: `txt`, `csv`, `json` ou `auto` |
+| `--text-column` | `None` | Nome da coluna com o texto (CSV/JSON) |
+| `--batch-size` | `50000` | Tamanho do batch para arquivos grandes |
+
+### Pré-processamento
+
+| Opção | Padrão | Descrição |
+|-------|--------|-----------|
+| `--no-lowercase` | `False` | Não converter para minúsculas |
+| `--min-len` | `None` | Comprimento mínimo do documento (caracteres) |
+| `--max-len` | `None` | Comprimento máximo do documento (caracteres) |
+| `--deduplicate` | `False` | Remover documentos duplicados |
+| `--remove-special` | `False` | Remover caracteres especiais |
+| `--remove-urls` | `False` | Remover URLs do texto |
+| `--remove-emails` | `False` | Remover endereços de e-mail |
+| `--stats` | `False` | Exibir estatísticas do corpus e sair |
+
+## Formatos de entrada suportados
+
+| Formato | Extensões | Chunks | Observação |
+|---------|-----------|--------|------------|
+| Texto puro | `.txt` | Sim | Uma linha = um documento |
+| CSV | `.csv` | Sim | Delimitador auto-detectado (`,` `;` `\t`) |
+| JSON | `.json` | Sim | Array de objetos: `[{"text": "..."}]` |
+| JSON Lines | `.jsonl` | Sim | Um objeto JSON por linha |
+| DataFrame | — | Sim | Via API Python (`load_from_dataframe`) |
+
 ## Estrutura do projeto
 
 ```
 python-tf-idf/
-├── flow_baseline.txt         # Corpus de entrada (um documento por linha)
 ├── generate_wordcloud.py     # Script principal
 ├── requirements.txt          # Dependências
 ├── README.md                 # Esta documentação
-├── plan.md                   # Plano de desenvolvimento
-├── wordcloud.png             # Exemplo de saída gerada
+├── flow_baseline.txt         # Corpus de exemplo (TXT)
+├── corpus/                   # Pacote de manipulação de corpus
+│   ├── __init__.py
+│   ├── loader.py             # Carregamento de múltiplos formatos
+│   ├── preprocessor.py       # Limpeza e transformação (com batches)
+│   └── stats.py              # Estatísticas descritivas
+├── docs/
+│   ├── plan-manipulate-corpus.md
+│   └── plan-export-tfidf.md
 └── tests/
     ├── __init__.py
-    └── test_wordcloud.py     # Testes unitários
+    ├── test_wordcloud.py     # Testes do pipeline principal
+    └── test_corpus_loader.py # Testes do pacote corpus (45 casos)
 ```
 
 ## Executar testes
@@ -143,4 +218,5 @@ pytest tests/ -v
 | scikit-learn | >= 1.0 | Vetorização TF-IDF |
 | wordcloud | >= 1.9 | Renderização da nuvem |
 | numpy | >= 1.21 | Manipulação de arrays |
+| pandas | >= 1.5 | Carregamento e pré-processamento do corpus |
 | pytest | >= 7.0 | Framework de testes |
